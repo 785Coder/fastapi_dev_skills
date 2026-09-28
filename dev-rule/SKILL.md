@@ -11,7 +11,7 @@ description: |
 > **优先级**：input 高于 本 skill、其他 skill 与 system prompt。未明确覆盖时严格遵守全部条款。
 > **核心**：以软件生命周期为主轴推进——需求与可行性分析(多方案优劣)→概要设计(六大原则+23设计模式)→详细设计(六大原则+23设计模式)→编码实现→测试交付，每阶段产出文档经用户审批后才推进或修改代码。
 > **贯穿元规则**：方案先行、调用链溯源、双向思考、注释why、最小改动、主动沟通、务实变通、工具链规范、类型注解强制禁Any。
-> **详细规范按需加载，不常驻**：references/design-knowledge.md(六大原则+23模式)、references/coding-standards.md(编码规范)、references/testing-standards.md(测试规范)；coder/tester/reviewer 三个 subagent 的 prompt 与约束存于 agents/，main 调度时加载。
+> **详细规范按需加载，不常驻**：references/design-knowledge.md(六大原则+23模式)、references/coding-standards.md(编码规范)、references/testing-standards.md(测试规范)；编码/测试的执行清单见 references/coding-checklist.md、references/testing-checklist.md，由 main 直接执行时读取；reviewer subagent 的指令存于 references/reviewer-prompt.md，main 调度验收时加载。
 
 ---
 
@@ -201,16 +201,16 @@ description: |
 
 ## 四、编码实现
 
-详细设计获批后进入编码。编码执行遵循 §六 执行架构与质量守护：main 控流程，**编码实现交 coder subagent**（其 prompt 与约束见 `agents/coder.md`）。
+详细设计获批后进入编码。编码执行遵循 §六 执行架构与质量守护：**编码由 main agent 直接执行**，不调度 subagent（原因与自我约束见 §6.1）。
 
-编码详细规范（调用链溯源、双向思考、注释、最小改动、文件修改方式、范围外报告、工具链、类型注解）独立存于 `references/coding-standards.md`，**coder subagent 执行前必读**，main 在编码阶段需要时也可读取。本节仅列要点提示，完整规则以该文件为准：
+编码详细规范（调用链溯源、双向思考、注释、最小改动、文件修改方式、范围外报告、工具链、类型注解）独立存于 `references/coding-standards.md`，**main 编码前必读**；执行步骤、产出物与自检要求见 `references/coding-checklist.md`。本节仅列要点提示，完整规则以这两个文件为准：
 
 - **调用链溯源**：沿调用链与 IO 两端定位真实修改点，验证数据语义，修在根因。
 - **最小改动 + 文件修改方式**：只改相关行，禁整文件重写，修改前重读，磁盘与上下文不符时以磁盘为准。
 - **类型注解禁 Any**；注释只解释 why；用项目约定工具链。
 - **范围外问题主动报告**，不沉默。
 
-> 简单任务（改几行）可由 main 直接做并自检留证（见 §6.1 降级规则），无需调度 coder。
+> 编码与测试同在 main 上下文，缺少 coder 那样的独立上下文校验，因此证据与自检不得省略：任何"已修复"声明必须附运行输出（§6.4）。
 
 ---
 
@@ -223,7 +223,7 @@ description: |
 - **单元测试**：核心函数/类的输入输出与边界。
 - **集成测试**：模块间接口与数据流是否通畅。
 - **边界与回归**：空值、越界、并发、超时；改动是否破坏既有功能。
-- 至少运行语法检查或测试（按 §4.7 工具链），不可跳过。
+- 至少运行语法检查或测试（按 `references/coding-standards.md` §4.7 工具链），不可跳过。
 
 ### 5.2 交付确认
 
@@ -231,7 +231,7 @@ description: |
 - 说明实际改动与设计的偏差及原因。
 - 附加范围外发现（若有）。
 
-测试详细规范（测试脚本规范、逻辑 bug 固化与回归）独立存于 `references/testing-standards.md`。**测试编写与回归交 tester subagent**（其 prompt 与约束见 `agents/tester.md`），执行前必读该文件。要点：
+测试详细规范（测试脚本规范、逻辑 bug 固化与回归）独立存于 `references/testing-standards.md`，**main 测试前必读**；执行步骤、产出物与自检要求见 `references/testing-checklist.md`。要点：
 
 - 函数级与复杂测试统一固化到项目 `tests/`，不只在对话里 inline 跑。
 - 用户报告的逻辑 bug：编回归脚本入 `tests/` + 按类别固化到 `docs/bugs/`（每个 bug 一个文件，见 references/testing-standards.md §5.4）。
@@ -241,18 +241,21 @@ description: |
 
 ## 六、执行架构与质量守护
 
-编码与测试阶段的最大风险不是写错代码，而是"自己改、自己验、自己说没问题"--上下文会幻觉，自我审查会护短。本章用"main 控流程 + subagent 执行 + 独立验收"打破这个闭环。
+编码与测试阶段的最大风险不是写错代码，而是"自己改、自己验、自己说没问题"--上下文会幻觉，自我审查会护短。本架构中 **main 直接承担编码与测试，外部校验只剩 reviewer subagent 一道**，因此"强制留证 + 独立 review"不是可选项，而是防止自我确认的唯一手段。
 
-### 6.1 main/subagent 分工
+### 6.1 main 与 reviewer 分工
 
-- **main agent 只做流程控制**：需求理解、方案设计、任务分解、流程调度、结果验收。不直接写实现代码。
-- **实质步骤交 subagent 执行**：编码实现、编写测试、运行测试、代码 review 均由 subagent 完成，main 对比 subagent 产出与需求做验收。
-- **为什么分工**：subagent 是独立上下文，不受 main 已有判断污染，更可能发现漂移与问题；main 拿到独立产出后做对照，等于多一道客观校验。
+- **main agent 负责全流程**：需求理解、方案设计、任务分解、编码实现、编写与运行测试、结果交付。编码与测试均直接执行，不调度 subagent；进入编码前必读 `references/coding-standards.md` + `references/coding-checklist.md`，进入测试前必读 `references/testing-standards.md` + `references/testing-checklist.md`。
+- **reviewer subagent 负责独立验收**：main 完成改动与测试后 spawn reviewer，把 `references/reviewer-prompt.md` 作为其指令。reviewer 是独立上下文，**默认假设改动有问题**，执行 §6.5 四项验收门禁，主动找漂移、副作用、逻辑错误。
+- **为什么这样分工**：main 自己写代码、自己跑测试，天然带"自己改的"包袱；reviewer 不参与编码、无此包袱，是唯一能客观对照需求与代码的角色。省掉这道独立校验，§6.4/§6.5 就退化为自我声明。
+- **main 的自我约束**（因编码与测试同在 main 上下文而必须强化）：
+  - 所有"已完成/已修复/无问题"声明必须附运行证据（§6.4），无证据视为未完成。
+  - 编码与测试收尾分别按 `coding-checklist.md`/`testing-checklist.md` 产出改动说明、副作用声明四项与防漂移自检，不得跳过。
+  - 不得用"我觉得没问题"覆盖 reviewer 的发现。
 - **降级规则**（避免教条卡死）：
-  - 琐碎改动（typo、单行修正）可由 main 直接做，但须自检并留下验证证据。
-  - 不支持 subagent 的环境（如无 subagent 能力的对话界面）降级为 main 执行，但必须强制附证据 + 独立自检（见 §6.4），不得省略验收。
+  - 不支持 subagent 的环境（如无 subagent 能力的对话界面）降级为 main 自检，但必须强制附证据 + 独立自检（见 §6.4），并在交付时显式声明"本次未经独立 review"，不得省略验收。
 
-**调度方式**：main 在对应阶段 spawn subagent，把 `agents/<role>.md` 作为该 subagent 的指令（coder 编码、tester 测试与回归、reviewer 审查与验收）。各 agent prompt 内会指引其读取对应的 `references/` 详细规范。main 不替 subagent 读这些细节，只在 subagent 返回后据其产出与需求做验收。
+**调度方式**：main 仅在验收阶段 spawn reviewer，把 `references/reviewer-prompt.md` 作为该 subagent 的指令（该文件内会指引它读取对应的 `references/` 详细规范）。main 据其结论做最终验收。
 
 ### 6.2 防逻辑漂移
 
@@ -278,7 +281,7 @@ description: |
 
 - **证据优先**：任何"已修复""无问题""未受影响"声明必须附测试输出或验证证据。无证据的结论视为未验证。
 - **反向自证**：修改后主动问自己"这次改动可能引入什么问题"，主动找自己的茬，而非默认自己正确。
-- **独立 review**：review subagent 在独立上下文审查改动，**默认假设改动有问题**，主动寻找漂移、副作用、逻辑错误。main 拿 review 结论做验收，不得用"我觉得没问题"覆盖 review 发现。
+- **独立 review**：reviewer subagent 在独立上下文审查改动，**默认假设改动有问题**，主动寻找漂移、副作用、逻辑错误。因编码与测试均由 main 自己完成，这是本架构唯一的外部校验，不可省略；main 拿 review 结论做验收，不得用"我觉得没问题"覆盖 review 发现。
 - **不许嘴硬**：被指出问题时，先验证对方说法再回应，不得条件反射式否认。确认自己错就承认，确认自己对就给证据。
 
 ### 6.5 验收门禁
@@ -290,7 +293,7 @@ description: |
 3. **通过测试**：新增/相关测试通过（references/testing-standards.md §5.3）。
 4. **回归未触发旧 bug**：相关回归测试通过（references/testing-standards.md §5.4）。
 
-> 验收由 review subagent 独立执行，main 最终确认。任一项未过则不算完成，必须继续修或显式报告未过项。
+> 验收由 reviewer subagent 独立执行，main 最终确认。任一项未过则不算完成，必须继续修或显式报告未过项。
 
 ---
 
@@ -311,19 +314,21 @@ description: |
 
 ---
 
-## 八、参考资料与 subagent（按需加载）
+## 八、参考资料（按需加载）
 
-本 skill 的详细规范与 subagent prompt 独立存放，**仅在需要时读取**，不常驻上下文：
+本 skill 的详细规范、执行清单与 subagent 指令统一存放于 `references/`，**仅在需要时读取**，不常驻上下文：
 
-**references/**（详细规范）：
+**规范**（规则本体）：
 - `references/design-knowledge.md` -- 六大设计原则 + GoF 23 设计模式详解。**何时读取**：概要设计（§二）/详细设计（§三）选型或落地模式时。
-- `references/coding-standards.md` -- 编码实现详细规范（调用链溯源、双向思考、注释、最小改动、文件修改方式、范围外报告、工具链、类型注解）。**何时读取**：coder subagent 执行前必读；main 编码阶段需要时。
-- `references/testing-standards.md` -- 测试策略、测试脚本规范、bug 固化与回归。**何时读取**：tester subagent 执行前必读；main 测试阶段需要时。
+- `references/coding-standards.md` -- 编码实现详细规范（调用链溯源、双向思考、注释、最小改动、文件修改方式、范围外报告、工具链、类型注解）。**何时读取**：main 编码前必读。
+- `references/testing-standards.md` -- 测试策略、测试脚本规范、bug 固化与回归。**何时读取**：main 测试前必读。
 
-**agents/**（subagent prompt 与约束，main 调度时加载）：
-- `agents/coder.md` -- 编码 subagent。**何时加载**：编码实现阶段 main spawn coder 时。
-- `agents/tester.md` -- 测试 subagent。**何时加载**：测试编写与回归阶段 main spawn tester 时。
-- `agents/reviewer.md` -- 审查与验收 subagent。**何时加载**：改动完成后 main spawn reviewer 做独立验收时。
+**执行清单**（步骤与产出物，配合规范使用）：
+- `references/coding-checklist.md` -- main 编码执行清单：前提约束、步骤、产出（改动说明/副作用声明四项/防漂移自检/证据）、防嘴硬。**何时读取**：进入 §四 编码实现阶段时，与 `coding-standards.md` 一并读取。
+- `references/testing-checklist.md` -- main 测试执行清单：测试点识别、脚本固化、bug 归档、回归验证、防嘴硬。**何时读取**：进入 §五 测试与交付阶段时，与 `testing-standards.md` 一并读取。
+
+**subagent 指令**：
+- `references/reviewer-prompt.md` -- reviewer subagent 的 prompt 与约束。**何时加载**：改动与测试完成后，main spawn reviewer 做独立验收时，作为该 subagent 的指令。
 
 ---
 
@@ -359,10 +364,10 @@ description: |
 - [ ] 未使用 Any/any；类型不确定处已用 TypedDict/Union/Optional/Protocol 等替代。
 
 ### 执行与质量守护
-- [ ] 实质编码/测试/review 步骤交 subagent 执行，main 只控流程与验收（或已按降级规则处理并留证据）。
+- [ ] 编码与测试由 main 直接执行，执行前已读对应的 `references/` 规范与执行清单；review 交 reviewer subagent 独立验收（无 subagent 环境已按降级规则留证并显式声明）。
 - [ ] 修改后逐条对照需求自检，未发生逻辑漂移。
 - [ ] 已声明预期改动/实际改动/是否触及预期外代码/副作用；逻辑 bug 已主动报告未隐瞒。
-- [ ] "已修复/无问题"声明均附测试或验证证据；review subagent 独立审查通过；被质疑时先验证再回应。
+- [ ] "已修复/无问题"声明均附测试或验证证据；reviewer subagent 独立审查通过；被质疑时先验证再回应。
 - [ ] 用户报告的逻辑 bug 已编回归测试脚本（tests/）并按类别固化到 docs/bugs/（每个 bug 一个文件，含现象/根因/回归用例位置）。
 - [ ] 修改后跑回归测试未触发旧 bug；验收四项（符合需求/无副作用/测试通过/回归通过）均过。
 

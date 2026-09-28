@@ -1,9 +1,9 @@
-# 编码实现规范（coder subagent 必读）
+# 编码实现规范（main agent 编码前必读）
 
 本文件是 `dev-rule` skill §四「编码实现」的详细规范，**仅在以下情况读取，不常驻上下文**：
 
-- 被调度为 coder subagent 时：执行编码前必须完整读取本文件，它是你的行为约束。
-- main agent 进入编码阶段、需要核对某条编码规范时。
+- main agent 进入编码阶段、准备改代码前：必须完整读取本文件，它是行为约束而非参考；执行步骤与产出物见 `references/coding-checklist.md`。
+- 需要核对某条编码规范时。
 
 来源：dev-rule SKILL.md §四。
 
