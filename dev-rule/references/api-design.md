@@ -1,14 +1,11 @@
----
-name: fastapi-api-design
-description: FastAPI 接口设计规范：RESTful 请求方式、动作词路径、按 HTTP 方法区分 query/body 传参、Pydantic schema 复用、前端迁移文档同步。
----
+# 接口开发规范与 FastAPI 实现细则
 
-# FastAPI API Design
-
-用于在 FastAPI 项目中设计、重构或评审接口时，保持接口风格一致，特别适用于本项目这类需要"动作词路径 + RESTful 请求方式 + 按 HTTP 方法选择 query/body 传参"的后端接口。
+全局 HTTP 接口强制规则及 CRUD 完整性见 [主文 §3.8](../SKILL.md)。本参考补充 HTTP 参数规范、FastAPI 路由、Pydantic Schema 及前端迁移文档的具体写法。
 
 ## 何时使用
 
+- 设计、修改或评审任意后端 HTTP 接口时，应用主文 §3.8 及本参考中与技术栈无关的规则。
+- 新增、生成、导入或持久化写入业务数据时，按主文 §3.8.2 同步检查并补齐五类 CRUD 接口。
 - 新增 FastAPI 接口。
 - 重构已有接口路径、请求方式或请求体。
 - 将路径参数迁移到 query 或 body。
@@ -16,7 +13,7 @@ description: FastAPI 接口设计规范：RESTful 请求方式、动作词路径
 - 为前端输出接口迁移文档。
 - 检查接口是否符合当前项目约定。
 
-## 核心规范
+## 核心规范（第 1–4 条适用所有 HTTP 后端，第 5–7 条为 FastAPI 专项规范）
 
 ### 1. 请求方式必须符合 RESTful 语义
 
@@ -27,27 +24,29 @@ description: FastAPI 接口设计规范：RESTful 请求方式、动作词路径
 | 创建资源 | `POST` | `POST /experts/create` |
 | 获取列表 | `GET` | `GET /experts/list` |
 | 获取详情 | `GET` | `GET /experts/get` |
-| 更新资源 | `PUT` | `PUT /experts/update` |
+| 全量更新资源 | `PUT` | `PUT /experts/update` |
+| 部分更新资源 | `PATCH` | `PATCH /experts/update` |
 | 删除资源 | `DELETE` | `DELETE /experts/delete` |
-| 非 CRUD 动作 | `POST` | `POST /experts/reset-password` |
+| 有副作用的非 CRUD 动作 | `POST` | `POST /experts/reset-password` |
 
 判断原则：
 
 - 获取信息用 `GET`。
 - 删除信息用 `DELETE`。
-- 更新信息用 `PUT`。
+- 全量更新用 `PUT`，部分更新用 `PATCH`。
 - 创建信息用 `POST`。
 - 重置密码、登录、刷新 token、上传文件等动作型接口一般用 `POST`。
 
-### 2. 路径可以保留动作词，但方法不能失去语义
+### 2. 路径末尾必须包含明确动作词
 
-当前项目允许在接口路径末尾追加动作词，用来显式区分接口：
+所有业务接口的路径末尾必须包含与 HTTP 方法及实际操作一致的动作词，示例如下。
 
 ```http
 POST   /experts/create
 GET    /experts/list
 GET    /experts/get
 PUT    /experts/update
+PATCH  /experts/update
 DELETE /experts/delete
 POST   /experts/reset-password
 ```
@@ -77,9 +76,9 @@ POST   /experts/reset-password
 #### 为什么严禁路径参数
 
 1. **路由冲突风险**：`GET /experts/{id}` 与 `GET /experts/list` 在部分框架/网关下可能产生解析歧义。
-2. **缓存不可控**：路径参数导致同一接口的不同请求生成不同 URL，CDN/浏览器缓存策略失效。
+2. **缓存策略一致性**：固定路由有利于按接口配置缓存和监控，仍需根据 query 参数及授权条件正确配置缓存键。
 3. **前端对接不统一**：query/body 传参可以统一封装拦截器，路径参数需要特殊处理。
-4. **批量操作困难**：路径参数天然不支持批量操作，query/body 可以传数组或逗号分隔 ID。
+4. **批量操作一致性**：query/body 可按接口契约接收多个 ID，便于复用传参方式。
 5. **日志与监控复杂**：路径参数使同一接口的 URL 形态多样，增加日志聚合和链路追踪难度。
 
 #### FastAPI 正确写法
@@ -87,12 +86,12 @@ POST   /experts/reset-password
 ```python
 from fastapi import Query
 
-// ❌ 严禁
+# ❌ 严禁
 @router.get("/{expert_id}")
 async def get_expert(expert_id: str):
     ...
 
-// ✅ 正确
+# ✅ 正确
 @router.get("/get")
 async def get_expert(expert_id: str = Query(...)):
     ...
@@ -100,7 +99,7 @@ async def get_expert(expert_id: str = Query(...)):
 
 ### 4. 按 HTTP 方法区分 query / body 传参
 
-遵循 HTTP 规范，避免 nginx 和标准 HTTP 实现无法识别 `GET` / `DELETE` 请求 body 的问题。
+本开发规范统一业务参数的传递位置，以避免 GET / DELETE 请求体的通用语义及中间件兼容性问题。认证等协议头按接口契约处理。
 
 | HTTP 方法 | 传参方式 | 说明 |
 |-----------|----------|------|
@@ -155,7 +154,7 @@ from fastapi import Body
 async def create_expert(data: ExpertCreate):
     ...
 
-@router.put("/update")
+@router.patch("/update")
 async def update_expert(data: ExpertUpdate):
     ...
 ```
@@ -227,6 +226,8 @@ PasswordReset
 
 ## 推荐 FastAPI 路由模板
 
+以下示例的 `ExpertUpdate` 含可选修改字段，故采用 PATCH。全量替换时使用 PUT 及相应的完整请求 Schema。
+
 ```python
 from fastapi import Query, Body
 
@@ -248,7 +249,7 @@ async def get_expert(expert_id: str = Query(...)):
     ...
 
 
-@router.put("/update", response_model=ResponseWrapper[ExpertProfile])
+@router.patch("/update", response_model=ResponseWrapper[ExpertProfile])
 async def update_expert(data: ExpertUpdate):
     ...
 
@@ -265,10 +266,10 @@ async def reset_password(data: PasswordReset):
 
 ## 前端迁移文档要求
 
-接口变更后，必须同步输出或更新前端迁移文档，至少包含：
+接口变更后，必须同步输出或更新前端迁移文档，至少包含以下内容。
 
 1. 接口清单。
-2. 旧接口到新接口对照表。
+2. 旧接口到新接口对照表。纯新增接口标注为新增。
 3. 请求方法、路径、传参方式（query / body）。
 4. TypeScript interface。
 5. 前端封装示例。
@@ -286,7 +287,7 @@ export async function getExpert(expert_id: string) {
 }
 
 export async function updateExpert(data: ExpertUpdate) {
-  return request.put('/experts/update', data);
+  return request.patch('/experts/update', data);
 }
 
 export async function deleteExpert(expert_id: string) {
@@ -296,20 +297,23 @@ export async function deleteExpert(expert_id: string) {
 
 ## 检查清单
 
-完成接口修改后逐项检查：
+完成接口修改后逐项检查以下内容。FastAPI 专项检查仅在相应技术栈适用。
 
+- [ ] HTTP 方法符合 RESTful 操作语义，路径末尾有与实际操作一致的动作词。
+- [ ] 触发 CRUD 完整性要求时，逐项检查对应业务资源的 create、delete、update、get、list，复用已有接口，补齐缺失项，并核实各接口可用性及权限。
+- [ ] CRUD 清单中新增接口的授权、实际路由、请求响应契约、数据操作验证和文档已核对。
 - [ ] **严禁路径参数**：所有接口路径中不存在 `{param}` 形式的路径参数。
 - [ ] 获取接口使用 `GET`，传参使用 query。
 - [ ] 删除接口使用 `DELETE`，传参使用 query。
-- [ ] 更新接口使用 `PUT`，传参使用 body。
-- [ ] 创建和动作型接口使用 `POST`，传参使用 body。
+- [ ] 全量更新接口使用 `PUT`，部分更新接口使用 `PATCH`，传参使用 body。
+- [ ] 创建、生成、导入等写入型动作接口使用 `POST`，传参使用 body。只读动作使用 `GET`。
 - [ ] `GET` / `DELETE` 不使用 body 传参。
 - [ ] `POST` / `PUT` / `PATCH` 不使用 query 传参。
 - [ ] 没有使用裸 `dict` 接收请求体。
 - [ ] 没有新增不必要的 `*Body` 包装 schema。
 - [ ] 新增字段优先合入原业务 schema。
 - [ ] 前端迁移文档已同步更新。
-- [ ] 运行 Python 语法检查或相关测试。
+- [ ] 运行适用接口测试，FastAPI 项目同时运行 Python 语法检查或相关测试。
 
 ## 常用验证命令
 
